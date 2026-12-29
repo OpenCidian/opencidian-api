@@ -8,7 +8,7 @@ export interface Entry {
   pinyin: string;
   pinyinNum: string;
   hanviet: { char: string; trad?: string; readings: string[]; src: string; via?: string }[];
-  vi: { senses: string[]; src: string } | null;
+  vi: { senses: string[]; src: string; via?: string } | null;
   en: { senses: string[]; src: string };
   hsk?: { hsk2?: number; hsk3?: number; src: string };
   [k: string]: unknown;
@@ -17,8 +17,12 @@ export interface Entry {
 type Row = { data: string };
 const parse = (rows: Row[]) => rows.map((r) => JSON.parse(r.data) as Entry);
 
-// Ranking for lists: HSK words first (lowest level first), then shorter words, then dictionary order.
-const RANK = "ORDER BY hsk IS NULL, hsk, len, rowid";
+// CC-CEDICT writes a proper noun's pinyin with a capital ("高|高|Gao1", a surname); id is simp|trad|pinyin.
+const PROPER = "substr(id, length(simp) + length(trad) + 3, 1) GLOB '[A-Z]'";
+// Ranking for lists: HSK words first (lowest level first), proper nouns after ordinary words, then shorter words,
+// then dictionary order.
+const RANK = `ORDER BY hsk IS NULL, hsk, ${PROPER}, len, rowid`;
+const RANK_E = RANK.replace("rowid", "e.rowid"); // joined with entries_fts, which has a rowid too
 
 export async function getEntry(db: D1Database, id: string): Promise<Entry | null> {
   const r = await db.prepare("SELECT data FROM entries WHERE id = ?").bind(id).first<Row>();
@@ -30,10 +34,37 @@ export async function getChar(db: D1Database, ch: string): Promise<Record<string
   return r ? (JSON.parse(r.data) as Record<string, unknown>) : null;
 }
 
-/** Exact simplified or traditional form first, then words that start with it. */
+/** Pinyin readings of characters, the most used first, for ordering the entries of a one-character word. */
+export async function charReadings(db: D1Database, chars: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (!chars.length) return out;
+  const r = await db.prepare("SELECT char, data FROM chars WHERE char IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(chars)).all<Row & { char: string }>();
+  for (const row of r.results) out.set(row.char, (JSON.parse(row.data) as { pinyin?: { readings: string[] } }).pinyin?.readings ?? []);
+  return out;
+}
+
+/**
+ * The entries of one word, the everyday reading first: HSK words, then ordinary words before proper nouns
+ * (高 gāo before the surname Gāo), then the character's most used reading (还 hái before huán), then entries
+ * with a Vietnamese meaning of their own before variant forms.
+ */
+export function orderReadings(list: Entry[], readings: string[] = []): Entry[] {
+  const level = (e: Entry) => Math.min(e.hsk?.hsk3 ?? 99, e.hsk?.hsk2 ?? 99);
+  const key = (e: Entry) => {
+    const use = readings.indexOf(e.pinyin.toLowerCase());
+    return [e.hsk ? 0 : 1, /^[A-Z]/.test(e.pinyinNum) ? 1 : 0, use < 0 ? 99 : use, level(e), e.vi ? 0 : 1, e.vi?.via || /variant of/.test(e.en.senses[0] ?? "") ? 1 : 0];
+  };
+  return list
+    .map((e, i) => ({ e, k: [...key(e), i] }))
+    .sort((a, b) => { const d = a.k.findIndex((v, n) => v !== b.k[n]); return d < 0 ? 0 : a.k[d]! - b.k[d]!; })
+    .map((x) => x.e);
+}
+
+/** Exact simplified or traditional form first, the everyday reading on top, then words that start with it. */
 export async function byHanzi(db: D1Database, q: string, limit: number): Promise<Entry[]> {
-  const exact = await db.prepare(`SELECT data FROM entries WHERE simp = ?1 OR trad = ?1 ${RANK} LIMIT ?2`).bind(q, limit).all<Row>();
-  const out = parse(exact.results);
+  // Every reading of the word is fetched, then ordered, then cut: a small limit must not drop the everyday one.
+  const exact = await db.prepare(`SELECT data FROM entries WHERE simp = ?1 OR trad = ?1 ${RANK} LIMIT 50`).bind(q).all<Row>();
+  const out = orderReadings(parse(exact.results), (await charReadings(db, [...q].length === 1 ? [q] : [])).get(q)).slice(0, limit);
   if (out.length < limit) {
     const more = await db
       .prepare(`SELECT data FROM entries WHERE simp > ?1 AND simp < ?1 || char(1114111) ${RANK} LIMIT ?2`)
@@ -54,9 +85,52 @@ export async function byPinyin(db: D1Database, q: string, limit: number): Promis
   return parse(r.results);
 }
 
+/** Without diacritics: "bạn" and "bàn" are both "ban". */
+const fold = (s: string) => ftsText(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+/** "bạn (ngôi thứ hai, khác với 您 (nín))" → "bạn": innermost brackets first. */
+function noBrackets(s: string): string {
+  const t = s.replace(/\([^()]*\)/g, " ");
+  return t === s ? s : noBrackets(t);
+}
+
+/** One meaning, ready to compare: no notes in brackets, no "to", no trailing "rằng ..." ("cảm thấy rằng ..." is "cảm thấy"). */
+function plainMeaning(s: string): string {
+  return s
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/\.{3}|…/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^to (?=\S)/, "")
+    .replace(/ (rằng|that)$/, "");
+}
+
 /**
- * Meaning search (Vietnamese or English), with or without diacritics. A sense that is exactly the query
- * ranks first, then HSK words, then FTS relevance.
+ * How far an entry is from being the everyday word for a meaning, lowest first. A sense that is exactly the query
+ * comes first; there the HSK level counts, and so does the place of the meaning in the entry: 吃 (HSK 1, its first
+ * sense) comes before 食用 (HSK 7) and 餐 (its second sense) for "to eat". The search itself ignores diacritics, so a
+ * sense that only matches without them (桌子 "bàn" for "bạn") ranks after those that match as typed.
+ */
+function meaningScore(e: Entry, want: string, lang: "vi" | "en"): number {
+  const senses = lang === "vi" ? (e.vi?.senses ?? []) : e.en.senses;
+  const folded = fold(want);
+  let best = Infinity;
+  senses.forEach((s, i) => {
+    noBrackets(s).split(/[;,]/).forEach((part, j) => {
+      const p = plainMeaning(part);
+      if (p === want) best = Math.min(best, i + j / 2);
+      else if (fold(p) === folded) best = Math.min(best, 100 + i + j / 2);
+    });
+  });
+  if (best < Infinity) return best + (e.hsk ? Math.min(e.hsk.hsk3 ?? 99, e.hsk.hsk2 ?? 99) : 10);
+  const words = (t: string) => ` ${t.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+  return senses.some((s) => words(s).includes(words(want))) ? 1000 : 2000;
+}
+
+/**
+ * Meaning search (Vietnamese or English), with or without diacritics. Entries with a sense that is exactly the
+ * query come first, everyday words on top (meaningScore); then HSK words, then FTS relevance.
  */
 export async function byMeaning(db: D1Database, q: string, lang: "vi" | "en", limit: number): Promise<Entry[]> {
   const phrase = ftsPhrase(q);
@@ -66,17 +140,12 @@ export async function byMeaning(db: D1Database, q: string, lang: "vi" | "en", li
       `SELECT e.data FROM entries_fts f JOIN entries e ON e.rowid = f.rowid
        WHERE entries_fts MATCH ? ORDER BY e.hsk IS NULL, bm25(entries_fts), e.len LIMIT ?`,
     )
-    .bind(`${lang} : ${phrase}`, Math.max(limit * 5, 50))
+    .bind(`${lang} : ${phrase}`, 2000)
     .all<Row>();
-  const want = ftsText(q).normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
-  const plain = (s: string) => ftsText(s).normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
-  const senseHit = (e: Entry) => {
-    const senses = lang === "vi" ? (e.vi?.senses ?? []) : e.en.senses;
-    return senses.some((s) => s.split(/[;,]/).some((part) => plain(part) === want)) ? 0 : 1;
-  };
+  const want = plainMeaning(q);
   return parse(r.results)
-    .map((e, i) => ({ e, i, k: senseHit(e) }))
-    .sort((a, b) => a.k - b.k || a.i - b.i)
+    .map((e, i) => ({ e, i, k: meaningScore(e, want, lang) }))
+    .sort((a, b) => (a.k === b.k ? a.i - b.i : a.k - b.k))
     .slice(0, limit)
     .map((x) => x.e);
 }
@@ -106,7 +175,7 @@ export async function wordsWith(db: D1Database, ch: string, limit: number): Prom
   const r = await db
     .prepare(
       `SELECT e.data FROM entries_fts f JOIN entries e ON e.rowid = f.rowid
-       WHERE entries_fts MATCH ? AND e.len > 1 ORDER BY e.hsk IS NULL, e.hsk, e.len, e.rowid LIMIT ?`,
+       WHERE entries_fts MATCH ? AND e.len > 1 ${RANK_E} LIMIT ?`,
     )
     .bind(`hanzi : "${ch}"`, limit)
     .all<Row>();
@@ -135,7 +204,7 @@ export async function suggest(db: D1Database, q: string, limit: number): Promise
     const phrase = ftsPhrase(q, true);
     if (rows.length < limit && phrase) {
       const more = await db
-        .prepare(`SELECT e.data FROM entries_fts f JOIN entries e ON e.rowid = f.rowid WHERE entries_fts MATCH ? ORDER BY e.hsk IS NULL, e.hsk, e.len LIMIT ?`)
+        .prepare(`SELECT e.data FROM entries_fts f JOIN entries e ON e.rowid = f.rowid WHERE entries_fts MATCH ? ${RANK_E} LIMIT ?`)
         .bind(`vi : ${phrase}`, limit - rows.length)
         .all<Row>();
       rows = [...rows, ...more.results];

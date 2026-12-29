@@ -100,7 +100,7 @@ app.post("/v1/annotate", async (c) => {
 });
 
 export const CorrectionInput = z.object({
-  word: z.string().trim().min(1).max(40),
+  word: z.string().trim().min(1).max(40).regex(/\p{Script=Han}/u, "needs at least one Chinese character"),
   pinyin: z.string().trim().max(60).optional(),
   field: z.enum(["hanviet", "vi", "en", "pinyin", "missing", "other"]),
   current: z.string().trim().max(2000).optional(),

@@ -2,10 +2,12 @@
  * Split text into words and annotate each: forward longest match against the dictionary (up to 8 characters).
  * Runs of Han characters are segmented; anything else (Latin, digits, punctuation) passes through as is.
  */
-import { entriesFor, getChar, type Entry } from "./queries.ts";
+import { charReadings, entriesFor, getChar, orderReadings } from "./queries.ts";
 
 export const MAX_WORD = 8;
 export const MAX_TEXT = 2000;
+const MAX_OTHERS = 5;
+const MAX_OTHER_SENSES = 3;
 const IS_HAN = /^\p{Script=Han}$/u;
 
 export interface Token {
@@ -17,9 +19,11 @@ export interface Token {
   hanviet?: { char: string; readings: string[] }[];
   vi?: string[] | null;
   en?: string[];
-  /** The entry used, and how many other pronunciations the word has. */
+  /** The entry used: the word's everyday reading, not chosen from the sentence (还钱 is huán, 还 alone gives hái). */
   id?: string;
+  /** How many other entries the word has, and the first of them, so a reader can pick by context. */
   otherReadings?: number;
+  others?: { id: string; pinyin: string; vi: string[] | null; en?: string[] }[];
 }
 
 /** Pure segmentation, given the set of words the dictionary has. */
@@ -60,15 +64,13 @@ export function candidates(text: string): string[] {
   return [...set];
 }
 
-/** The pronunciation to show when a word has several: an HSK one first, then the first with a Vietnamese meaning. */
-function pick(list: Entry[]): Entry {
-  return list.find((e) => e.hsk && e.vi) ?? list.find((e) => e.vi) ?? list[0]!;
-}
-
 export async function annotate(db: D1Database, text: string): Promise<Token[]> {
   const found = await entriesFor(db, candidates(text));
   const tokens: Token[] = [];
-  for (const seg of segment(text, (w) => found.has(w))) {
+  const segments = segment(text, (w) => found.has(w));
+  const single = new Set(segments.filter((s) => s.han && [...s.text].length === 1 && (found.get(s.text)?.length ?? 0) > 1).map((s) => s.text));
+  const readings = await charReadings(db, [...single]);
+  for (const seg of segments) {
     if (!seg.han) { tokens.push({ text: seg.text, kind: "other" }); continue; }
     const list = found.get(seg.text);
     if (!list?.length) {
@@ -77,7 +79,7 @@ export async function annotate(db: D1Database, text: string): Promise<Token[]> {
       tokens.push({ text: seg.text, kind: "unknown", hanviet: [{ char: seg.text, readings: hv }] });
       continue;
     }
-    const e = pick(list);
+    const [e, ...rest] = orderReadings(list, readings.get(seg.text)) as [typeof list[number], ...typeof list];
     tokens.push({
       text: seg.text,
       kind: "word",
@@ -86,7 +88,10 @@ export async function annotate(db: D1Database, text: string): Promise<Token[]> {
       hanviet: e.hanviet.map((h) => ({ char: h.char, readings: h.readings })),
       vi: e.vi?.senses ?? null,
       en: e.en.senses,
-      otherReadings: list.length - 1,
+      otherReadings: rest.length,
+      ...(rest.length
+        ? { others: rest.slice(0, MAX_OTHERS).map((o) => ({ id: o.id, pinyin: o.pinyin, vi: o.vi?.senses.slice(0, MAX_OTHER_SENSES) ?? null, ...(o.vi ? {} : { en: o.en.senses.slice(0, MAX_OTHER_SENSES) }) })) }
+        : {}),
     });
   }
   return tokens;

@@ -8,17 +8,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { candidates } from "../src/lib/annotate.ts";
-import { SENTENCES } from "../test/sentences.ts";
+import { MEANINGS, READINGS, SENTENCES } from "../test/sentences.ts";
 
 const dist = process.argv[2] ?? path.resolve(import.meta.dirname, "../../opencidian-data/dist");
 const out = path.resolve(import.meta.dirname, "../test/fixtures");
 const lines = (f: string) => readFileSync(path.join(dist, f), "utf8").trim().split("\n");
 
-const want = new Set(SENTENCES.flatMap((s) => candidates(s.text)));
+const want = new Set([...SENTENCES, ...READINGS].flatMap((s) => candidates(s.text)));
 for (const w of ["觉", "觉得", "办法", "说话", "爸爸", "细", "值"]) want.add(w);
 const entries = lines("entries.jsonl").filter((l) => {
-  const e = JSON.parse(l) as { simp: string; trad: string; vi: { senses: string[] } | null };
-  return want.has(e.simp) || want.has(e.trad) || e.simp.includes("觉") || (e.vi?.senses.some((s) => s.includes("cảm thấy")) ?? false);
+  const e = JSON.parse(l) as { simp: string; trad: string; vi: { senses: string[] } | null; en: { senses: string[] } };
+  return MEANINGS.some((m) => (e.vi?.senses.some((s) => s.includes(m.vi)) ?? false) || e.en.senses.some((s) => s.includes(m.en))) || want.has(e.simp) || want.has(e.trad) || e.simp.includes("觉") || (e.vi?.senses.some((s) => s.includes("cảm thấy")) ?? false);
 });
 const used = new Set(entries.flatMap((l) => { const e = JSON.parse(l) as { simp: string; trad: string }; return [...e.simp, ...e.trad]; }));
 const chars = lines("chars.jsonl").filter((l) => used.has((JSON.parse(l) as { char: string }).char));

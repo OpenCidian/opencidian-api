@@ -1,8 +1,8 @@
 {
   "name": "OpenCidian",
-  "version": "2026-11-10+local",
-  "builtAt": "2026-11-10T08:36:57.449Z",
-  "commit": null,
+  "version": "2026-12-29+17873f1",
+  "builtAt": "2026-12-29T10:26:21.728Z",
+  "commit": "17873f10941c11ae4e410c91efdcb51c04b23c01",
   "license": {
     "id": "CC-BY-SA-4.0",
     "url": "https://creativecommons.org/licenses/by-sa/4.0/",
@@ -67,6 +67,6 @@
   "counts": {
     "entries": 125397,
     "chars": 14534,
-    "corrections": 1
+    "corrections": 85
   }
 }

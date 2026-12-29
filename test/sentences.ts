@@ -10,3 +10,29 @@ export const SENTENCES: { text: string; words: string[]; lesson: string; todo?: 
   { lesson: "B02", text: "他是职员，在银行工作。", words: ["他", "是", "职员", "，", "在", "银行", "工作", "。"] },
   { lesson: "B02", text: "他有一个七岁的儿子，是小学生。", words: ["他", "有", "一个", "七", "岁", "的", "儿子", "，", "是", "小学生", "。"] },
 ];
+
+/** The reading each word must come back with (its everyday one), and others that must be offered next to it. */
+export const READINGS: { text: string; word: string; id: string; others?: string[] }[] = [
+  { text: "他很高", word: "高", id: "高|高|gao1", others: ["Gāo"] },
+  { text: "他还没还钱", word: "还", id: "还|還|hai2", others: ["huán"] },
+  { text: "他还没还钱", word: "钱", id: "钱|錢|qian2" },
+  { text: "行", word: "行", id: "行|行|xing2", others: ["háng"] },
+  { text: "大", word: "大", id: "大|大|da4" },
+  { text: "书", word: "书", id: "书|書|shu1" },
+  { text: "他的书", word: "的", id: "的|的|de5" },
+  { text: "这个东西", word: "东西", id: "东西|東西|dong1 xi5" },
+  { text: "告诉我", word: "告诉", id: "告诉|告訴|gao4 su5" },
+  { text: "后", word: "后", id: "后|後|hou4" },
+  { text: "面", word: "面", id: "面|面|mian4" },
+  { text: "长", word: "长", id: "长|長|chang2", others: ["zhǎng"] },
+  { text: "教", word: "教", id: "教|教|jiao1" },
+  { text: "錢", word: "錢", id: "钱|錢|qian2" },
+];
+
+/** Meanings the fixtures must hold every entry for, so ranking is tested against real competitors. */
+export const MEANINGS = [
+  { vi: "cảm thấy", en: "to feel" },
+  { vi: "ăn cơm", en: "to eat" },
+  { vi: "mưa", en: "to buy" },
+  { vi: "mua", en: "to rain" },
+];

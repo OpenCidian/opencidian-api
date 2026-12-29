@@ -12,8 +12,8 @@ The API behind OpenCidian by Perxel, an open Chinese ↔ Vietnamese dictionary: 
 | `GET /v1/entries/{id}` | One entry by `simp\|trad\|pinyin` (URL-encoded) |
 | `GET /v1/chars/{char}` | A character: Hán Việt, pinyin, radical, strokes, breakdown, meaning and sound parts |
 | `GET /v1/words-with/{char}?limit=` | Words that contain a character, HSK words first |
-| `GET /v1/search?meaning=&lang=vi\|en` | Reverse lookup by meaning |
-| `POST /v1/annotate` `{ "text": "…" }` | Text split into words (longest match), each with pinyin, Hán Việt per character and meaning |
+| `GET /v1/search?meaning=&lang=vi\|en` | Reverse lookup by meaning: exact senses first (as typed, then without diacritics), everyday words on top |
+| `POST /v1/annotate` `{ "text": "…" }` | Text split into words (longest match), each with its everyday reading: pinyin, Hán Việt per character and meaning; `others` has the word's other readings |
 | `GET /v1/suggest?q=` | Search as you type (hanzi prefix, pinyin being typed, start of a Vietnamese meaning) |
 | `POST /v1/corrections` | Opens a public issue in opencidian-data with the Correction form's fields, labelled `from-ai` or `from-app`. Rate-limited per caller. Never touches D1. |
 | `GET /v1/meta` | Dataset version, sources, licence, last sync |

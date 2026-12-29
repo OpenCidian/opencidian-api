@@ -5,7 +5,7 @@ import { byMeaning, getChar, lookup, suggest, wordsWith } from "../src/lib/queri
 import { syncRelease } from "../src/lib/sync.ts";
 import { testD1 } from "./d1.ts";
 import { fixtureRelease } from "./helpers.ts";
-import { SENTENCES } from "./sentences.ts";
+import { READINGS, SENTENCES } from "./sentences.ts";
 
 let db: D1Database;
 before(async () => {
@@ -40,7 +40,7 @@ test("lookup by Vietnamese, with or without diacritics: an exact sense ranks fir
     const r = await lookup(db, q, 5);
     assert.ok(r.kinds.includes("vi"), q);
     const top = r.entries.filter((e) => e.match === "vi")[0]!;
-    assert.ok(top.vi!.senses.some((s) => s.split(/[;,]/).some((p) => p.trim() === "cảm thấy")), `${q}: ${top.id}`);
+    assert.equal(top.id, "觉得|覺得|jue2 de5", q);
   }
 });
 
@@ -79,6 +79,26 @@ for (const s of SENTENCES) {
     }
   });
 }
+
+for (const x of READINGS) {
+  test(`annotate picks the everyday reading: ${x.word} in ${x.text}`, async () => {
+    const t = (await annotate(db, x.text)).find((t) => t.text === x.word)!;
+    assert.equal(t.id, x.id);
+    assert.equal((await lookup(db, x.word, 1)).entries[0]!.id, x.id, "lookup agrees, even with limit 1");
+    for (const py of x.others ?? []) assert.ok(t.others!.some((o) => o.pinyin === py), py);
+  });
+}
+
+test("meaning search: everyday words first", async () => {
+  assert.ok((await byMeaning(db, "bạn", "vi", 3)).some((e) => e.simp === "你"), "a sense with nested brackets");
+  const top = async (m: string, lang: "vi" | "en", n: number) => (await byMeaning(db, m, lang, n)).map((e) => e.simp);
+  assert.equal((await top("cảm thấy", "vi", 3))[0], "觉得");
+  assert.deepEqual(await top("to eat", "en", 2), ["吃", "吃饭"]);
+  assert.equal((await top("eat", "en", 1))[0], "吃");
+  assert.equal((await top("ăn cơm", "vi", 1))[0], "吃饭");
+  assert.equal((await top("mua", "vi", 1))[0], "买", "as typed before mưa");
+  assert.equal((await top("mưa", "vi", 1))[0], "雨", "as typed before mua");
+});
 
 test("annotate gives Hán Việt for every character of a word", async () => {
   const t = (await annotate(db, "认识")).find((x) => x.text === "认识")!;
