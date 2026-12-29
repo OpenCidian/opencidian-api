@@ -1,6 +1,6 @@
 {
   "name": "opencidian-api",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "OpenCidian API by Perxel: a Cloudflare Worker over D1, loaded from opencidian-data's releases. Internal: read by opencidian-mcp and hieu-chu-han.",
