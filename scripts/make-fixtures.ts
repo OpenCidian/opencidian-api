@@ -7,14 +7,14 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { candidates } from "../src/lib/annotate.ts";
-import { MEANINGS, READINGS, SENTENCES } from "../test/sentences.ts";
+import { candidates } from "../src/lib/segment.ts";
+import { CONTEXT, MEANINGS, READINGS, SENTENCES, SPLITS } from "../test/sentences.ts";
 
 const dist = process.argv[2] ?? path.resolve(import.meta.dirname, "../../opencidian-data/dist");
 const out = path.resolve(import.meta.dirname, "../test/fixtures");
 const lines = (f: string) => readFileSync(path.join(dist, f), "utf8").trim().split("\n");
 
-const want = new Set([...SENTENCES, ...READINGS].flatMap((s) => candidates(s.text)));
+const want = new Set([...SENTENCES, ...READINGS, ...CONTEXT, ...SPLITS.map((s) => ({ text: s.replaceAll("|", "") }))].flatMap((s) => candidates(s.text)));
 for (const w of ["觉", "觉得", "办法", "说话", "爸爸", "细", "值"]) want.add(w);
 const entries = lines("entries.jsonl").filter((l) => {
   const e = JSON.parse(l) as { simp: string; trad: string; vi: { senses: string[] } | null; en: { senses: string[] } };

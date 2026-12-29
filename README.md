@@ -13,7 +13,7 @@ The API behind OpenCidian by Perxel, an open Chinese ↔ Vietnamese dictionary: 
 | `GET /v1/chars/{char}` | A character: Hán Việt, pinyin, radical, strokes, breakdown, meaning and sound parts |
 | `GET /v1/words-with/{char}?limit=` | Words that contain a character, HSK words first |
 | `GET /v1/search?meaning=&lang=vi\|en` | Reverse lookup by meaning: exact senses first (as typed, then without diacritics), everyday words on top |
-| `POST /v1/annotate` `{ "text": "…" }` | Text split into words (longest match), each with its everyday reading: pinyin, Hán Việt per character and meaning; `others` has the word's other readings |
+| `POST /v1/annotate` `{ "text": "…" }` | Text split into words (common words preferred), each with one reading: pinyin, Hán Việt per character and meaning. It is the everyday reading, unless the words around it call for another (还钱 huán), then `chosenBy` is `context`; `others` has the word's other readings |
 | `GET /v1/suggest?q=` | Search as you type (hanzi prefix, pinyin being typed, start of a Vietnamese meaning) |
 | `POST /v1/corrections` | Opens a public issue in opencidian-data with the Correction form's fields, labelled `from-ai` or `from-app`. Rate-limited per caller. Never touches D1. |
 | `GET /v1/meta` | Dataset version, sources, licence, last sync |
@@ -38,6 +38,6 @@ pnpm typecheck
 pnpm fixtures -- ../opencidian-data/dist   # refresh the fixture slice from a build
 ```
 
-`test/sentences.ts` holds lesson sentences from the OUC course (Kỹ năng đọc 1) and how they should split. One is a known gap: 大卫是哪国人 splits as 哪|国人, because CC-CEDICT has 国人 and longest match has no word frequencies to prefer 哪|国|人.
+`test/sentences.ts` holds lesson sentences from the OUC course (Kỹ năng đọc 1) and how they should split. `SPLITS` and `CONTEXT` in the same file are our own sentences for the splitter (`src/lib/segment.ts`) and the reading rules (`src/lib/context.ts`); add a sentence there with every new rule.
 
 OpenCidian by [Perxel](https://perxel.com). Code MIT; data CC BY-SA 4.0.

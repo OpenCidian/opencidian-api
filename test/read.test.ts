@@ -5,7 +5,7 @@ import { byMeaning, getChar, lookup, suggest, wordsWith } from "../src/lib/queri
 import { syncRelease } from "../src/lib/sync.ts";
 import { testD1 } from "./d1.ts";
 import { fixtureRelease } from "./helpers.ts";
-import { READINGS, SENTENCES } from "./sentences.ts";
+import { CONTEXT, READINGS, SENTENCES, SPLITS } from "./sentences.ts";
 
 let db: D1Database;
 before(async () => {
@@ -70,7 +70,7 @@ test("suggest: hanzi prefix and pinyin prefix", async () => {
 });
 
 for (const s of SENTENCES) {
-  test(`annotate a lesson sentence (${s.lesson}): ${s.text}`, { todo: s.todo }, async () => {
+  test(`annotate a lesson sentence (${s.lesson}): ${s.text}`, async () => {
     const tokens = await annotate(db, s.text);
     assert.deepEqual(tokens.map((t) => t.text), s.words);
     for (const t of tokens.filter((t) => t.kind === "word")) {
@@ -86,6 +86,22 @@ for (const x of READINGS) {
     assert.equal(t.id, x.id);
     assert.equal((await lookup(db, x.word, 1)).entries[0]!.id, x.id, "lookup agrees, even with limit 1");
     for (const py of x.others ?? []) assert.ok(t.others!.some((o) => o.pinyin === py), py);
+  });
+}
+
+for (const s of SPLITS) {
+  test(`split: ${s}`, async () => {
+    assert.equal((await annotate(db, s.replaceAll("|", ""))).map((t) => t.text).join("|"), s);
+  });
+}
+
+for (const x of CONTEXT) {
+  test(`in context: ${x.word}${x.nth ?? ""} in ${x.text} is ${x.pinyin}`, async () => {
+    const tokens = await annotate(db, x.text);
+    // The character may be inside a longer word (背着): then that word's pinyin must have the reading.
+    const t = tokens.filter((t) => t.text.includes(x.word))[(x.nth ?? 1) - 1]!;
+    assert.ok(t.pinyin!.split(" ").includes(x.pinyin), `${t.text} ${t.pinyin}`);
+    if (x.trad) assert.ok(t.id!.split("|")[1]!.includes(x.trad), String(t.id));
   });
 }
 
